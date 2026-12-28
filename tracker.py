@@ -52,7 +52,10 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-VIEWS_RE = re.compile(r"([\d,\s\u00a0]+)\s+Views?", re.IGNORECASE)
+VIEWS_RE = re.compile(
+    r"(?<![,\d])(\d{1,3}(?:[,\u00a0]\d{3})+|\d+)[ \u00a0]+Views?\b",
+    re.IGNORECASE,
+)
 DATE_RE = re.compile(r"Published\s+on\s+(\d{1,2})/(\d{1,2})/(\d{4})", re.IGNORECASE)
 
 
@@ -62,6 +65,31 @@ def normalize_url(href: str, base_url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
 
 
+def extract_views_and_date(container) -> tuple[int, date] | None:
+    full_text = container.get_text(" ", strip=True)
+    if not (VIEWS_RE.search(full_text) and DATE_RE.search(full_text)):
+        return None
+
+    # Strip <a> tags so numbers at the end of a title (e.g. MH370, 2030, 2027)
+    # can never merge into the view count.
+    clone = BeautifulSoup(str(container), "html.parser")
+    for a in clone.find_all("a"):
+        a.decompose()
+    meta_text = clone.get_text(" ", strip=True)
+
+    vm_all = VIEWS_RE.findall(meta_text)
+    dm = DATE_RE.search(meta_text)
+    if not (vm_all and dm):
+        vm_all = VIEWS_RE.findall(full_text)
+        dm = DATE_RE.search(full_text)
+        if not (vm_all and dm):
+            return None
+
+    views = int(re.sub(r"[^\d]", "", vm_all[-1]))
+    month, day, year = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+    return views, date(year, month, day)
+
+
 def parse_articles_from_html(page_html: str, page_url: str) -> tuple[list[dict], BeautifulSoup]:
     soup = BeautifulSoup(page_html, "html.parser")
     articles: dict[str, dict] = {}
@@ -69,10 +97,8 @@ def parse_articles_from_html(page_html: str, page_url: str) -> tuple[list[dict],
     for tr in soup.find_all("tr"):
         if tr.find("tr"):
             continue
-        row_text = tr.get_text(" ", strip=True)
-        vm = VIEWS_RE.search(row_text)
-        dm = DATE_RE.search(row_text)
-        if not (vm and dm):
+        parsed = extract_views_and_date(tr)
+        if not parsed:
             continue
         link = tr.find("a", href=True)
         if not link:
@@ -80,14 +106,13 @@ def parse_articles_from_html(page_html: str, page_url: str) -> tuple[list[dict],
         title = link.get_text(" ", strip=True)
         if not title:
             continue
-        views = int(re.sub(r"[^\d]", "", vm.group(1)))
-        month, day, year = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+        views, pub_date = parsed
         key = normalize_url(link["href"], page_url)
         articles[key] = {
             "url": key,
             "title": title,
             "views": views,
-            "published": date(year, month, day).isoformat(),
+            "published": pub_date.isoformat(),
         }
 
     if not articles:
@@ -98,22 +123,19 @@ def parse_articles_from_html(page_html: str, page_url: str) -> tuple[list[dict],
             for _ in range(4):
                 if container is None:
                     break
-                txt = container.get_text(" ", strip=True)
-                vm = VIEWS_RE.search(txt)
-                dm = DATE_RE.search(txt)
-                if vm and dm:
+                parsed = extract_views_and_date(container)
+                if parsed:
                     title = link.get_text(" ", strip=True)
                     if not title:
                         break
-                    views = int(re.sub(r"[^\d]", "", vm.group(1)))
-                    month, day, year = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+                    views, pub_date = parsed
                     key = normalize_url(link["href"], page_url)
                     if key not in articles:
                         articles[key] = {
                             "url": key,
                             "title": title,
                             "views": views,
-                            "published": date(year, month, day).isoformat(),
+                            "published": pub_date.isoformat(),
                         }
                     break
                 container = container.parent
