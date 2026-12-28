@@ -31,8 +31,7 @@ MAX_TOP_MOVERS = int(os.getenv("MAX_TOP_MOVERS", "3"))
 # Optional earnings estimate (set RATE_PER_1000_USD="0" to hide earnings,
 # or USD_TO_CZK="" to show USD only)
 RATE_PER_1000_USD = Decimal(os.getenv("RATE_PER_1000_USD", "4.75").strip() or "0")
-USD_TO_CZK_RAW = os.getenv("USD_TO_CZK", "22.0649").strip()
-USD_TO_CZK = Decimal(USD_TO_CZK_RAW) if USD_TO_CZK_RAW else None
+USD_TO_CZK=""
 
 TELEGRAM_MAX_LEN = 4096
 
