@@ -1,0 +1,91 @@
+name: Daily AeroXplorer Telegram Report
+
+on:
+  schedule:
+    # Every day at 06:00 UTC (07:00 CET / 08:00 CEST)
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      save_snapshot:
+        description: "Uložit dnešní stav do history.json (zapni při prvním testu)"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "Jen náhled do logu (neposílat na Telegram)"
+        required: false
+        default: false
+        type: boolean
+  repository_dispatch:
+    types: [send_views_report]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aeroxplorer-telegram-tracker
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tracker
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SAVE_SNAPSHOT: ${{ inputs.save_snapshot }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TIMEZONE: "UTC"
+          PREV_MONTH_CUTOFF_DAY: "16"
+          MIN_SPIKE_DELTA: "100"
+          MIN_SPIKE_PERCENT: "25"
+          MIN_BIG_DELTA: "500"
+          MAX_TOP_MOVERS: "3"
+          RATE_PER_1000_USD: "4.75"
+          USD_TO_CZK: "22.0649"
+        run: |
+          ARGS=""
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            ARGS="--no-save"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              ARGS="--dry-run"
+            elif [ "$SAVE_SNAPSHOT" != "true" ]; then
+              ARGS="--no-save"
+            fi
+          fi
+          python tracker.py $ARGS
+
+      - name: Commit updated history.json
+        if: >-
+          github.event_name == 'schedule' ||
+          (github.event_name == 'workflow_dispatch' &&
+           inputs.save_snapshot == true &&
+           inputs.dry_run != true)
+        run: |
+          if [ ! -f history.json ]; then
+            echo "No history.json found, skipping commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history.json
+          if git diff --cached --quiet; then
+            echo "No changes to history.json."
+          else
+            git commit -m "chore: update views snapshot $(date -u +%F)"
+            git push
+          fi
