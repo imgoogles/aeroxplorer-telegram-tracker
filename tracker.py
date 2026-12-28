@@ -28,10 +28,8 @@ MIN_SPIKE_PERCENT = float(os.getenv("MIN_SPIKE_PERCENT", "25"))
 MIN_BIG_DELTA = int(os.getenv("MIN_BIG_DELTA", "500"))
 MAX_TOP_MOVERS = int(os.getenv("MAX_TOP_MOVERS", "3"))
 
-# Optional earnings estimate (set RATE_PER_1000_USD="0" to hide earnings,
-# or USD_TO_CZK="" to show USD only)
+# Optional earnings estimate in USD (set RATE_PER_1000_USD="0" to hide earnings)
 RATE_PER_1000_USD = Decimal(os.getenv("RATE_PER_1000_USD", "4.75").strip() or "0")
-USD_TO_CZK=""
 
 TELEGRAM_MAX_LEN = 4096
 
@@ -241,15 +239,6 @@ def fmt_usd(amount: Decimal, signed: bool = False) -> str:
     return f"${val:,.2f}"
 
 
-def fmt_czk(amount: Decimal, signed: bool = False) -> str:
-    val = r2(amount)
-    formatted = f"{abs(val):,.2f}".replace(",", " ").replace(".", ",")
-    if signed:
-        sign = "+" if val > 0 else ("-" if val < 0 else "")
-        return f"{sign}{formatted} Kč"
-    return f"{'-' if val < 0 else ''}{formatted} Kč"
-
-
 def short_title(title: str, max_len: int = 44) -> str:
     cleaned = re.sub(r"\s+", " ", title).strip()
     if len(cleaned) <= max_len:
@@ -270,7 +259,10 @@ def article_link(article: dict, max_len: int = 44) -> str:
 def load_history() -> dict:
     if not HISTORY_FILE.exists():
         return {"snapshots": {}}
-    return json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+    raw = HISTORY_FILE.read_text(encoding="utf-8").strip()
+    if not raw:
+        return {"snapshots": {}}
+    return json.loads(raw)
 
 
 def save_history(history: dict) -> None:
@@ -294,14 +286,6 @@ def build_earnings_line(total_views: int, delta_views: int | None) -> str | None
     if RATE_PER_1000_USD <= 0:
         return None
     usd_total = Decimal(total_views) / Decimal("1000") * RATE_PER_1000_USD
-    if USD_TO_CZK is not None and USD_TO_CZK > 0:
-        czk_total = usd_total * USD_TO_CZK
-        line = f"Est. earnings: <b>{fmt_usd(usd_total)}</b> / <b>{fmt_czk(czk_total)}</b>"
-        if delta_views is not None:
-            usd_delta = Decimal(delta_views) / Decimal("1000") * RATE_PER_1000_USD
-            czk_delta = usd_delta * USD_TO_CZK
-            line += f" ({fmt_usd(usd_delta, signed=True)} / {fmt_czk(czk_delta, signed=True)})"
-        return line
     line = f"Est. earnings: <b>{fmt_usd(usd_total)}</b>"
     if delta_views is not None:
         usd_delta = Decimal(delta_views) / Decimal("1000") * RATE_PER_1000_USD
